@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from rullo.devices.base import Mode
+from rullo.devices.simulated import SimulatedDevice
 from rullo.resistance import ResistanceController, ResistanceSettings
 from rullo.telemetry import Telemetry
 from rullo.workout import parse_zwo
@@ -135,3 +136,21 @@ async def test_hold_eases_off_while_paused() -> None:
     sim = ResistanceController(dev, Mode.SIM, 300)
     await sim.hold()
     assert dev.writes[-1] == ("grade", 0.0)
+
+
+async def test_virtual_gears_add_to_the_grade_at_once() -> None:
+    sent: list[float] = []
+
+    class Recorder(SimulatedDevice):
+        async def set_grade(self, percent: float) -> None:
+            sent.append(percent)
+
+    controller = ResistanceController(Recorder(), Mode.SIM, 250)
+    await controller.update(0.0, 4.0, 90)
+    controller.shift(2)
+    await controller.update(0.1, 4.0, 90)  # no wait for the rate limit
+    assert sent == [2.0, 4.0]
+    controller.shift(100)
+    assert controller.gear == 8
+    controller.shift(-100)
+    assert controller.gear == -8

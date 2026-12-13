@@ -42,6 +42,8 @@ class ResistanceSettings:
     descent_scale: float = 0.5  # descents feel this fraction of the scaled grade
     grade_cap: float = 15.0  # % the trainer never exceeds (either sign)
     hold_fraction: float = 0.4  # ERG target fraction while paused
+    gear_step: float = 1.0  # % of grade one virtual gear adds
+    gears: int = 8  # virtual gears each side of neutral
 
 
 class ResistanceController:
@@ -69,6 +71,7 @@ class ResistanceController:
         self._sent_target: float | None = None
         self._last_target_t = -1e9
         self.released = False
+        self.gear = 0  # virtual gear: positive is harder (SIM only)
         self.target: int | None = None  # what the rider should hold right now
 
     def planned_target(self, t: float) -> int | None:
@@ -83,6 +86,11 @@ class ResistanceController:
             scaled *= self._s.descent_scale
         cap = self._s.grade_cap
         return max(-cap, min(cap, round(scaled, 2)))
+
+    def shift(self, steps: int) -> None:
+        """Change virtual gear; the next tick writes it without waiting."""
+        self.gear = max(-self._s.gears, min(self._s.gears, self.gear + steps))
+        self._last_grade_t = -1e9
 
     async def hold(self) -> None:
         """Ease off while the ride is paused (one write; ``update`` resumes)."""
@@ -101,7 +109,9 @@ class ResistanceController:
             await self._update_erg(t, grade, cadence)
 
     async def _update_grade(self, t: float, grade: float) -> None:
-        wanted = self.trainer_grade(grade)
+        cap = self._s.grade_cap
+        shifted = self.trainer_grade(grade) + self.gear * self._s.gear_step
+        wanted = max(-cap, min(cap, round(shifted, 2)))
         if t - self._last_grade_t < self._s.min_interval_s:
             return
         if (
