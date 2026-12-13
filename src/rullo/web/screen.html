@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Rullo ride screen for old tablets (iOS 9): ES5 only. GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Rullo screen</title>
+<style>
+  :root { --ground: #f4f5f7; --card: #ffffff; --hairline: #e6e8ec; --ink: #141821;
+          --faint: #8a93a1; --accent: #3a45e0; --accent-ink: #ffffff; --danger: #d33a3f; }
+  body { margin: 0; padding: 12px; background: var(--ground); color: var(--ink);
+         font-family: -apple-system, sans-serif; text-align: center; }
+  #status { color: var(--faint); margin: 6px 0; }
+  .grid { display: flex; flex-wrap: wrap; }
+  .card { box-sizing: border-box; width: 48%; margin: 1%; padding: 14px 4px;
+          background: var(--card); border: 1px solid var(--hairline); border-radius: 16px; }
+  .wide { width: 98%; }
+  .value { font-size: 56px; font-weight: 700; }
+  .wide .value { font-size: 120px; color: var(--accent); }
+  .label { color: var(--faint); font-size: 14px; }
+  button { font-size: 22px; margin: 10px 8px; padding: 14px 36px; border: 0;
+           border-radius: 12px; background: var(--accent); color: var(--accent-ink); }
+  #end { background: var(--danger); }
+</style>
+</head>
+<body>
+<div id="status">Connecting…</div>
+<div class="grid">
+  <div class="card wide"><div class="value" id="power">–</div><div class="label">WATTS</div></div>
+  <div class="card"><div class="value" id="target">–</div><div class="label">TARGET W</div></div>
+  <div class="card"><div class="value" id="time">0:00</div><div class="label">TIME</div></div>
+  <div class="card"><div class="value" id="cadence">–</div><div class="label">CADENCE</div></div>
+  <div class="card"><div class="value" id="hr">–</div><div class="label">HEART RATE</div></div>
+  <div class="card"><div class="value" id="speed">–</div><div class="label">KM/H</div></div>
+  <div class="card"><div class="value" id="distance">–</div><div class="label">KM</div></div>
+</div>
+<button id="pause">Pause</button><button id="end">End ride</button>
+<script>
+(function () {
+  var query = location.search, paused = false;
+  function $(id) { return document.getElementById(id); }
+  function show(id, v) { $(id).textContent = v === null || v === undefined ? "–" : v; }
+  function clock(s) {
+    var total = Math.floor(s), sec = total % 60;
+    return Math.floor(total / 60) + ":" + (sec < 10 ? "0" : "") + sec;
+  }
+  function post(action) {
+    var x = new XMLHttpRequest();
+    x.open("POST", "/api/ride/" + action + query);
+    x.setRequestHeader("X-Rullo", "1");
+    x.send();
+  }
+  $("pause").onclick = function () { post(paused ? "resume" : "pause"); };
+  $("end").onclick = function () { if (confirm("End this ride?")) post("stop"); };
+  var events = new EventSource("/events" + query);
+  events.onerror = function () { show("status", "Not connected. Check the address and code."); };
+  events.addEventListener("idle", function () { show("status", "Start a ride on the computer"); });
+  events.addEventListener("config", function (e) { show("status", JSON.parse(e.data).name); });
+  events.addEventListener("done", function () { show("status", "Ride saved"); });
+  events.addEventListener("sample", function (e) {
+    var d = JSON.parse(e.data);
+    paused = d.clock === "paused";
+    $("pause").textContent = paused ? "Resume" : "Pause";
+    show("power", d.power);
+    show("target", d.target);
+    show("time", clock(d.ridden));
+    show("cadence", d.cadence);
+    show("hr", d.heart_rate);
+    show("speed", d.speed === null ? null : (d.speed * 3.6).toFixed(1));
+    show("distance", (d.distance / 1000).toFixed(2));
+  });
+})();
+</script>
+</body>
+</html>

@@ -44,6 +44,8 @@ Everything flows through one normalised stream of `Telemetry` samples (`telemetr
 - **App** (`app.py`, `webserver.py`, `bridge.py`, `library.py`, `config.py`, `export/`): `App.handle` is the JSON API plus the page. One ride runs at a time as a task (`_run_ride`): a pump subscribes to the bus, feeds metrics, recorder points and `EventHub` SSE events (`idle`, `config`, `sample`, `done`), then saves `.fit` plus a JSON summary, even if the ride errors or the server is stopped (SIGTERM and SIGHUP count). It also checkpoints both files every 10 s in a thread, so `App.rides()` and the ride endpoints hide the unfinished ride. `webserver.py` is a small asyncio HTTP server that rejects non-local `Host` headers and state-changing requests without `X-Rullo: 1` (anti-CSRF), so the frontend must send that header on POSTs. Uploads use stdlib `urllib` in `asyncio.to_thread`, with base URLs injectable for tests.
 - **Frontend** (`web/index.html`, `web/logo.svg` served at `/logo.svg` and `/favicon.svg`, and `web/fonts/` with bundled OFL Inter and Space Grotesk served at `/fonts/*.woff2`): the "Daylight" design. Its tokens are CSS variables on `:root`; reuse them rather than adding new colours. It is one self-contained page (no external requests; works offline) with hash routes `#ride #workouts #routes #history #settings`, the HUD and the summary. It only talks to the API and `/events`; the server replays the current ride on every reconnect.
 
+With `--lan`, a second listener on `0.0.0.0` (`App.handle_screen`) serves only `web/screen.html`, `/events` and pause/resume/stop, behind a 6-digit code. That page must stay ES5 (iOS 9 Safari).
+
 Devices emit raw samples without speed. Speed is only ever computed in the loop, so consumers read it from the bus.
 
 ## Conventions

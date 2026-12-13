@@ -23,6 +23,7 @@ import math
 import re
 import secrets
 import signal
+import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -74,6 +75,9 @@ _FONTS = {
 _RIDE_URL = re.compile(
     r"^/api/rides/([0-9TZ]+)(/fit|/tcx|/upload/(strava|intervals))?$"
 )
+# Wrong codes accepted by the Wi-Fi screen before it locks until restart.
+_CODE_TRIES = 20
+_SCREEN_POSTS = ("/api/ride/pause", "/api/ride/resume", "/api/ride/stop")
 # A ramp test ends when power stays this far below target for this long.
 _RAMP_FAIL_FRACTION, _RAMP_FAIL_S = 0.85, 10.0
 # How often an unfinished ride is written to disk, in case Rullo is killed.
@@ -215,6 +219,8 @@ class App:
         self._ride_id = ""
         self._checkpoint: asyncio.Task[Any] | None = None
         self._oauth_state = ""
+        self.screen_code = f"{secrets.randbelow(1_000_000):06d}"
+        self._wrong_codes = 0
 
     @property
     def riding(self) -> bool:
@@ -703,6 +709,25 @@ class App:
             return json_response(self.settings.public())
         raise HttpError(404, f"no route for {method} {path}")
 
+    async def handle_screen(self, req: Request) -> Response | Stream:
+        """The network-facing listener: the ride screen and its buttons only."""
+        given = req.query.get("code", "")
+        if self._wrong_codes >= _CODE_TRIES or not secrets.compare_digest(
+            given.encode(), self.screen_code.encode()
+        ):
+            self._wrong_codes += bool(given)
+            raise HttpError(403, "wrong or missing code")
+        if req.method == "GET" and req.path == "/":
+            page = (files("rullo") / "web" / "screen.html").read_bytes()
+            return Response(200, page, "text/html; charset=utf-8")
+        if req.method == "GET" and req.path == "/events":
+            return await self.handle(req)
+        if req.method == "POST" and req.path in _SCREEN_POSTS:
+            if req.headers.get("x-rullo") != "1":
+                raise HttpError(403, "missing X-Rullo header")
+            return await self.handle(req)
+        raise HttpError(404, "not available on the ride screen")
+
     async def _ride_endpoint(
         self, req: Request, ride_id: str, sub: str | None, service: str | None
     ) -> Response:
@@ -807,11 +832,23 @@ class App:
         return redirect("/?strava=connected#settings")
 
 
+def _lan_address() -> str:
+    """This computer's address on the local network (nothing is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("10.255.255.255", 1))
+        except OSError:
+            return socket.gethostname()
+        return str(probe.getsockname()[0])
+
+
 async def serve_app(
     app: App,
     host: str = "127.0.0.1",
     port: int = 8765,
     on_ready: Callable[[str], None] | None = None,
+    lan_port: int | None = None,
+    on_lan_ready: Callable[[str], None] | None = None,
 ) -> None:
     """Serve until cancelled, terminated or hung up (the terminal closed).
 
@@ -829,13 +866,25 @@ async def serve_app(
             continue  # Windows, or not the main thread: checkpoints still apply
         handled.append(number)
     server = await asyncio.start_server(serve_handler(app.handle), host, port)
+    screen: asyncio.Server | None = None
     try:
+        if lan_port is not None:
+            screen = await asyncio.start_server(
+                serve_handler(app.handle_screen, check=lambda _: None),
+                "0.0.0.0",
+                lan_port,
+            )
+            if on_lan_ready is not None:
+                port_ = screen.sockets[0].getsockname()[1]
+                on_lan_ready(f"http://{_lan_address()}:{port_}/?code={app.screen_code}")
         bound = server.sockets[0].getsockname()[1]
         if on_ready is not None:
             on_ready(f"http://{host}:{bound}/")
         await shutdown.wait()
     finally:
         server.close()
+        if screen is not None:
+            screen.close()
         await app.stop_ride()
         for number in handled:
             loop.remove_signal_handler(number)
