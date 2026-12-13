@@ -35,6 +35,7 @@
   <div class="card"><div class="value" id="speed">–</div><div class="label">KM/H</div></div>
   <div class="card"><div class="value" id="distance">–</div><div class="label">KM</div></div>
 </div>
+<div><button id="easier">− Easier</button><span class="label">GEAR <b id="gear">0</b></span><button id="harder">Harder +</button></div>
 <button id="pause">Pause</button><button id="end">End ride</button>
 <script>
 (function () {
@@ -53,6 +54,8 @@
   }
   $("pause").onclick = function () { post(paused ? "resume" : "pause"); };
   $("end").onclick = function () { if (confirm("End this ride?")) post("stop"); };
+  $("easier").onclick = function () { post("easier"); };
+  $("harder").onclick = function () { post("harder"); };
   var events = new EventSource("/events" + query);
   events.onerror = function () { show("status", "Not connected. Check the address and code."); };
   events.addEventListener("idle", function () { show("status", "Start a ride on the computer"); });
@@ -61,6 +64,7 @@
   events.addEventListener("sample", function (e) {
     var d = JSON.parse(e.data);
     paused = d.clock === "paused";
+    show("gear", d.gear);
     $("pause").textContent = paused ? "Resume" : "Pause";
     show("power", d.power);
     show("target", d.target);

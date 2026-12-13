@@ -77,7 +77,10 @@ _RIDE_URL = re.compile(
 )
 # Wrong codes accepted by the Wi-Fi screen before it locks until restart.
 _CODE_TRIES = 20
-_SCREEN_POSTS = ("/api/ride/pause", "/api/ride/resume", "/api/ride/stop")
+_SCREEN_POSTS = ("/api/ride/pause", "/api/ride/resume", "/api/ride/stop") + (
+    "/api/ride/harder",
+    "/api/ride/easier",
+)
 # A ramp test ends when power stays this far below target for this long.
 _RAMP_FAIL_FRACTION, _RAMP_FAIL_S = 0.85, 10.0
 # How often an unfinished ride is written to disk, in case Rullo is killed.
@@ -216,6 +219,7 @@ class App:
         self._stop = asyncio.Event()
         self._clock: RideClock | None = None
         self._workout: Workout | None = None
+        self._controller: ResistanceController | None = None
         self._ride_id = ""
         self._checkpoint: asyncio.Task[Any] | None = None
         self._oauth_state = ""
@@ -288,6 +292,7 @@ class App:
                     grade_cap=s.grade_cap,
                 ),
             )
+            self._controller = controller
             bus, state = TelemetryBus(), SessionState()
             checkpoint = partial(
                 self._save_checkpoint,
@@ -332,7 +337,7 @@ class App:
         except Exception as exc:  # the ride so far is still saved below
             logger.exception("ride failed")
             error = str(exc) or type(exc).__name__
-        self._clock = self._workout = None
+        self._clock = self._workout = self._controller = None
         if self._checkpoint is not None:  # it must not overwrite the final save
             await asyncio.gather(self._checkpoint, return_exceptions=True)
             self._checkpoint = None
@@ -461,6 +466,7 @@ class App:
                     "elevation": state.elevation,
                     "target": target,
                     "released": controller.released,
+                    "gear": controller.gear,
                     "step": key,
                     "np": metrics.normalized_power,
                     "tss": round(metrics.tss, 1),
@@ -502,6 +508,11 @@ class App:
         if self._clock is None:
             raise HttpError(409, "no ride in progress")
         self._clock.resume()
+
+    def shift(self, steps: int) -> None:
+        if self._controller is None:
+            raise HttpError(409, "no ride in progress")
+        self._controller.shift(steps)
 
     def skip(self) -> None:
         clock, workout = self._clock, self._workout
@@ -679,6 +690,9 @@ class App:
             {"pause": self.pause, "resume": self.resume, "skip": self.skip}[
                 path.rsplit("/", 1)[1]
             ]()
+            return json_response({"riding": self.riding})
+        if path in ("/api/ride/harder", "/api/ride/easier") and method == "POST":
+            self.shift(1 if path.endswith("harder") else -1)
             return json_response({"riding": self.riding})
         if path == "/api/progress" and method == "GET":
             return json_response(self.progress())

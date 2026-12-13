@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Virtual gears on the ride screen: Easier and Harder change resistance in SIM
+  rides.
 - `rullo app --lan`: a simple, code-protected ride screen for a tablet or phone
   on the same Wi-Fi, including old ones (iOS 9).
 - An app icon for the Windows build, and a `Rullo.app` with the icon in the
