@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An app icon for the Windows build, and a `Rullo.app` with the icon in the
+  macOS download (it replaces the loose `Rullo.command`).
+
+### Fixed
+
+- Closing the window or terminating Rullo mid-ride no longer loses the ride. It
+  is also written to disk every 10 seconds, so a force quit, crash or power cut
+  loses only the last few seconds.
+- A rejected setting is no longer half applied, and non-finite numbers are
+  refused.
+- A damaged `settings.json` is set aside as `settings.json.bad` instead of
+  stopping Rullo from starting.
+- Quotes in imported route and workout names can no longer add HTML attributes.
+- A non-numeric ERG target or duration returns a clear error.
+
 ## [0.1.0] - 2026-10-27
 
 First release.

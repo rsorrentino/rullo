@@ -1,6 +1,6 @@
 # Contributing to Rullo
 
-Thanks for helping. Rullo is a solo, offline indoor-cycling app for Linux, and
+Thanks for helping. Rullo is a solo, offline indoor-cycling app for Linux, macOS and Windows, and
 contributions of every size are welcome: bug reports, trainer compatibility
 notes, routes, workouts, docs and code.
 

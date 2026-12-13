@@ -17,11 +17,15 @@
 """Settings and on-disk locations, following each platform's conventions."""
 
 import json
+import logging
+import math
 import os
 import sys
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, ClassVar
+
+logger = logging.getLogger(__name__)
 
 
 def _platform_dir(kind: str) -> Path:
@@ -102,7 +106,19 @@ class Settings:
     def load(cls, path: Path) -> "Settings":
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("not a JSON object")
         except FileNotFoundError:
+            return cls()
+        except ValueError as exc:  # damaged: keep a copy, it may hold tokens
+            backup = path.with_name(path.name + ".bad")
+            path.replace(backup)
+            logger.warning(
+                "could not read %s (%s); using defaults, old file kept as %s",
+                path,
+                exc,
+                backup.name,
+            )
             return cls()
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in raw.items() if k in known})
@@ -116,7 +132,11 @@ class Settings:
         tmp.replace(path)
 
     def update(self, changes: dict[str, Any]) -> None:
-        """Apply edits from the UI, coercing to each field's type."""
+        """Apply edits from the UI, coercing to each field's type.
+
+        All or nothing: a rejected value raises ValueError and changes nothing.
+        """
+        draft = replace(self)
         types = {f.name: f.type for f in fields(self)}
         for key, value in changes.items():
             if key not in self.EDITABLE:
@@ -124,20 +144,26 @@ class Settings:
             if key in self.SECRET and value == "":
                 continue  # blank means "keep the stored secret"
             kind = types[key]
-            coerced = (
-                float(value)
-                if kind in (float, "float")
-                else int(value)
-                if kind in (int, "int")
-                else str(value).strip()
-            )
-            setattr(self, key, coerced)
-        if self.ftp <= 0 or self.mass_kg <= 0:
+            coerced: float | int | str
+            if kind in (float, "float"):
+                coerced = float(value)
+                if not math.isfinite(coerced):
+                    raise ValueError(f"{key} must be a number")
+            elif kind in (int, "int"):
+                try:
+                    coerced = int(value)
+                except OverflowError as exc:
+                    raise ValueError(f"{key} must be a number") from exc
+            else:
+                coerced = str(value).strip()
+            setattr(draft, key, coerced)
+        if draft.ftp <= 0 or draft.mass_kg <= 0:
             raise ValueError("FTP and mass must be positive")
-        self.difficulty = min(max(self.difficulty, 0.0), 1.0)
-        self.descent_scale = min(max(self.descent_scale, 0.0), 1.0)
-        self.grade_cap = min(max(self.grade_cap, 1.0), 25.0)
-        self.max_hr = max(self.max_hr, 0)
+        draft.difficulty = min(max(draft.difficulty, 0.0), 1.0)
+        draft.descent_scale = min(max(draft.descent_scale, 0.0), 1.0)
+        draft.grade_cap = min(max(draft.grade_cap, 1.0), 25.0)
+        draft.max_hr = max(draft.max_hr, 0)
+        vars(self).update(vars(draft))
 
     def public(self) -> dict[str, Any]:
         """Settings for the UI: secrets are reported as set/unset only."""
