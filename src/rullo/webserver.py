@@ -145,6 +145,7 @@ def _head(
 
 def serve_handler(
     handler: Handler,
+    check: Callable[[Request], None] | None = None,
 ) -> Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]:
     async def on_connection(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -154,7 +155,7 @@ def serve_handler(
                 req = await _read_request(reader)
                 if req is None:
                     return
-                _check_origin(req)
+                (check or _check_origin)(req)
                 result = await handler(req)
             except HttpError as exc:
                 result = json_response({"error": str(exc)}, exc.status)

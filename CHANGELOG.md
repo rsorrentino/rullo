@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rullo app --lan`: a simple, code-protected ride screen for a tablet or phone
+  on the same Wi-Fi, including old ones (iOS 9).
 - An app icon for the Windows build, and a `Rullo.app` with the icon in the
   macOS download (it replaces the loose `Rullo.command`).
 

@@ -42,6 +42,11 @@ def _parser() -> argparse.ArgumentParser:
     app = sub.add_parser("app", help="open the app in a browser (the default)")
     app.add_argument("--port", type=int, default=8765)
     app.add_argument("--no-browser", action="store_true", help="just print the URL")
+    app.add_argument(
+        "--lan",
+        action="store_true",
+        help="also serve a code-protected ride screen on the local network",
+    )
 
     ride = sub.add_parser("ride", help="ride the simulated trainer in the terminal")
     ride.add_argument("--mode", choices=[m.value for m in Mode], default=Mode.SIM.value)
@@ -73,12 +78,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "ride":
             return _ride(parser, args)
-        return _app(getattr(args, "port", 8765), getattr(args, "no_browser", False))
+        return _app(
+            getattr(args, "port", 8765),
+            getattr(args, "no_browser", False),
+            getattr(args, "lan", False),
+        )
     except KeyboardInterrupt:
         return 130
 
 
-def _app(port: int, no_browser: bool) -> int:
+def _app(port: int, no_browser: bool, lan: bool = False) -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
     )
@@ -91,7 +100,15 @@ def _app(port: int, no_browser: bool) -> int:
             webbrowser.open(url)
 
     try:
-        asyncio.run(serve_app(app, port=port, on_ready=ready))
+        asyncio.run(
+            serve_app(
+                app,
+                port=port,
+                on_ready=ready,
+                lan_port=port + 1 if lan else None,
+                on_lan_ready=lambda url: print(f"Ride screen: {url}", flush=True),
+            )
+        )
     except OSError as exc:
         print(f"rullo: cannot listen on port {port}: {exc}", file=sys.stderr)
         return 1

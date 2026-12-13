@@ -85,6 +85,14 @@ rullo ride --help
 Rides are saved when they end, and every 10 seconds along the way: if Rullo is
 killed or the computer loses power, History shows the ride as *ended early*.
 
+### Ride screen on a tablet
+
+`rullo app --lan` also prints an address such as
+`http://192.168.1.5:8766/?code=123456`. Open it on a tablet or phone on the same
+Wi-Fi (old ones work, back to iOS 9) to see the ride and pause or end it; set up
+and start rides on the computer. The traffic is not encrypted, so use it only on
+a network you trust. Set the tablet's Auto-Lock to Never.
+
 ## How resistance works
 
 In SIM mode the route gradient at your position is scaled by the difficulty
