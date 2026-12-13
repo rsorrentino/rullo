@@ -2,6 +2,8 @@
 # PyInstaller build for Rullo: `uv run pyinstaller packaging/rullo.spec`.
 # One folder per platform (faster start and fewer antivirus false alarms than
 # one-file builds); the release workflow zips it.
+import sys
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = collect_data_files("rullo")  # web UI, fonts, bundled routes and workouts
@@ -14,6 +16,9 @@ hiddenimports = (
     + collect_submodules("usb")
     + collect_submodules("rullo")
 )
+
+# Linux takes its icon from the desktop entry and macOS from Rullo.app (stage.py).
+icon = "icons/rullo.ico" if sys.platform == "win32" else None
 
 a = Analysis(
     ["launch.py"],
@@ -29,6 +34,6 @@ exe = EXE(
     exclude_binaries=True,
     name="rullo",
     console=True,  # the window shows the address and stays open while riding
-    icon=None,
+    icon=icon,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="rullo")

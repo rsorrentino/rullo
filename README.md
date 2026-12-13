@@ -36,14 +36,14 @@ rullo                   # opens the app in your browser
 **Standalone download (no Python needed).** Each
 [release](https://github.com/rsorrentino/rullo/releases) has a build per
 platform. Start it and the app opens in your browser; keep the window that
-appears open while you ride, and close it to quit.
+appears open while you ride, and close it to quit (a ride in progress is saved).
 
 - **Linux** (`rullo-linux-x86_64.tar.gz`): extract it and run `./install.sh`
   to add Rullo to your applications menu, or run `rullo/rullo` directly.
-- **macOS** (`rullo-macos-arm64.zip`, Apple Silicon): unzip and double-click
-  `Rullo.command`. The build is not notarised, so the first time macOS blocks
+- **macOS** (`rullo-macos-arm64.zip`, Apple Silicon): unzip, move `Rullo.app`
+  to Applications and open it; it runs in a Terminal window. The build is not notarised, so the first time macOS blocks
   it: open *System Settings → Privacy & Security* and choose *Open Anyway*
-  (or run `xattr -dr com.apple.quarantine` on the folder). Allow Bluetooth
+  (or run `xattr -dr com.apple.quarantine Rullo.app`). Allow Bluetooth
   when asked.
 - **Windows** (`rullo-windows-x86_64.zip`): unzip and run `rullo\rullo.exe`.
   SmartScreen may warn about an unknown publisher: choose *More info → Run
@@ -81,6 +81,9 @@ rullo ride --route alpine-loop --duration 300   # SIM mode on a route
 rullo ride --workout vo2-intervals --ftp 280    # ERG workout
 rullo ride --help
 ```
+
+Rides are saved when they end, and every 10 seconds along the way: if Rullo is
+killed or the computer loses power, History shows the ride as *ended early*.
 
 ## How resistance works
 

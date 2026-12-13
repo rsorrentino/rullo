@@ -444,3 +444,48 @@ async def test_progress_tcx_and_erg_import(running: tuple[App, Client]) -> None:
     lib = await client.json("GET", "/api/library")
     imported = next(w for w in lib["workouts"] if w["id"] == "imported-erg")
     assert imported["steps"][0]["low"] == pytest.approx(100 / app.settings.ftp)
+
+
+async def test_a_ride_is_checkpointed_while_riding(
+    running: tuple[App, Client],
+) -> None:
+    app, client = running
+    events = client.events()
+    ride = await client.json("POST", "/api/ride/start", {"route": "col-climb"})
+    summary = app.library.rides_dir / f"{ride['id']}.json"
+    async for name, data in events:  # what a crash or power cut would leave behind
+        if name == "sample" and data["t"] >= 30.0 and summary.exists():
+            break
+        assert name != "sample" or data["t"] < 600.0, "no checkpoint written"
+    saved = json.loads(summary.read_text(encoding="utf-8"))
+    assert saved["trace"] and saved["error"]  # marked as ended early
+    fit = app.library.ride_path(ride["id"], ".fit").read_bytes()
+    with fitdecode.FitReader(fit, check_crc=fitdecode.CrcCheck.RAISE) as reader:
+        assert any(f.frame_type == fitdecode.FIT_FRAME_DATA for f in reader)
+    # ...but the unfinished ride is not part of the history yet.
+    assert await client.json("GET", "/api/rides") == []
+    assert (await client.json("GET", "/api/progress"))["rides"] == 0
+    status, _, _ = await client.request("DELETE", f"/api/rides/{ride['id']}")
+    assert status == 409
+    await client.json("POST", "/api/ride/stop")
+    final = await client.json("GET", f"/api/rides/{ride['id']}")
+    assert final["error"] is None
+    assert final["summary"]["moving_time"] >= saved["summary"]["moving_time"]
+    assert len(await client.json("GET", "/api/rides")) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"mode": "erg", "target_power": "abc"},
+        {"mode": "erg", "target_power": [200]},
+        {"duration_s": "soon"},
+        {"duration_s": "nan"},
+    ],
+)
+async def test_non_numeric_ride_values_are_rejected(
+    running: tuple[App, Client], body: dict[str, Any]
+) -> None:
+    _, client = running
+    status, _, _ = await client.request("POST", "/api/ride/start", body)
+    assert status == 400

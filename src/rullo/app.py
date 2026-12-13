@@ -17,12 +17,16 @@
 """The Rullo app: local web UI and JSON API around one ride at a time."""
 
 import asyncio
+import copy
 import logging
+import math
 import re
 import secrets
+import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -72,6 +76,22 @@ _RIDE_URL = re.compile(
 )
 # A ramp test ends when power stays this far below target for this long.
 _RAMP_FAIL_FRACTION, _RAMP_FAIL_S = 0.85, 10.0
+# How often an unfinished ride is written to disk, in case Rullo is killed.
+_CHECKPOINT_S = 10.0
+_INTERRUPTED = "Rullo closed before the ride ended"
+
+
+def _number(raw: dict[str, Any], key: str) -> float | None:
+    value = raw.get(key)
+    if not value:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise HttpError(400, f"{key} must be a number") from exc
+    if not math.isfinite(number):
+        raise HttpError(400, f"{key} must be a number")
+    return number
 
 
 @dataclass(frozen=True)
@@ -112,8 +132,8 @@ class RideRequest:
             raise HttpError(
                 400, "sensors cannot be combined with the simulated trainer"
             )
-        target = raw.get("target_power")
-        duration = raw.get("duration_s")
+        target = _number(raw, "target_power")
+        duration = _number(raw, "duration_s")
         if workout is not None:
             mode = Mode.ERG
         elif mode is Mode.ERG and not target:
@@ -126,7 +146,7 @@ class RideRequest:
             workout=workout,
             mode=mode,
             target_power=int(target) if target else None,
-            duration_s=float(duration) if duration else None,
+            duration_s=duration,
         )
 
 
@@ -192,6 +212,8 @@ class App:
         self._stop = asyncio.Event()
         self._clock: RideClock | None = None
         self._workout: Workout | None = None
+        self._ride_id = ""
+        self._checkpoint: asyncio.Task[Any] | None = None
         self._oauth_state = ""
 
     @property
@@ -206,6 +228,7 @@ class App:
         start = datetime.now(UTC)
         ride_id = ride_filename(start).removesuffix(".fit")
         self._stop = asyncio.Event()
+        self._ride_id = ride_id
         self._ride = asyncio.ensure_future(self._run_ride(req, ride_id, start))
         return ride_id
 
@@ -260,8 +283,19 @@ class App:
                 ),
             )
             bus, state = TelemetryBus(), SessionState()
+            checkpoint = partial(
+                self._save_checkpoint,
+                ride_id,
+                start,
+                config,
+                points,
+                metrics,
+                pauses,
+                ramp,
+            )
             pump = asyncio.ensure_future(
                 self._pump(
+                    checkpoint,
                     bus,
                     state,
                     clock,
@@ -293,6 +327,9 @@ class App:
             logger.exception("ride failed")
             error = str(exc) or type(exc).__name__
         self._clock = self._workout = None
+        if self._checkpoint is not None:  # it must not overwrite the final save
+            await asyncio.gather(self._checkpoint, return_exceptions=True)
+            self._checkpoint = None
         if pauses and pauses[-1][1] < 0 and points:  # ended while paused
             pauses[-1] = (pauses[-1][0], points[-1].t)
         if not points:
@@ -301,8 +338,39 @@ class App:
         ride = self._save(ride_id, start, config, points, metrics, pauses, ramp, error)
         self.hub.emit("done", ride)
 
+    def _save_checkpoint(
+        self,
+        ride_id: str,
+        start: datetime,
+        config: dict[str, Any],
+        points: list[Point],
+        metrics: SessionMetrics,
+        pauses: list[tuple[float, float]],
+        ramp: bool,
+    ) -> None:
+        """Write the ride so far in a thread, so a killed app loses seconds only."""
+        if self._checkpoint is not None:
+            if not self._checkpoint.done():
+                return
+            if exc := self._checkpoint.exception():
+                logger.warning("could not checkpoint the ride: %s", exc)
+        self._checkpoint = asyncio.ensure_future(
+            asyncio.to_thread(  # copies: the ride keeps changing meanwhile
+                self._save,
+                ride_id,
+                start,
+                config,
+                list(points),
+                copy.deepcopy(metrics),
+                list(pauses),
+                ramp,
+                _INTERRUPTED,
+            )
+        )
+
     async def _pump(
         self,
+        checkpoint: Callable[[], None],
         bus: TelemetryBus,
         state: SessionState,
         clock: RideClock,
@@ -318,11 +386,14 @@ class App:
         was = clock.state
         failing_since: float | None = None
         ramp_failed = False
+        saved_t = 0.0
         async for sample in bus.subscribe():
             if clock.state != was:  # pause or resume (pause intervals: (at, until))
                 if clock.state == "paused":
                     metrics.pause()
                     pauses.append((sample.t, -1.0))
+                    if points:
+                        checkpoint()
                 elif was == "paused" and pauses:
                     pauses[-1] = (pauses[-1][0], sample.t)
                 was = clock.state
@@ -361,6 +432,9 @@ class App:
                         state.elevation,
                     )
                 )
+                if sample.t - saved_t >= _CHECKPOINT_S:
+                    saved_t = sample.t
+                    checkpoint()
                 if workout is not None and workout.ramp_test and not ramp_failed:
                     ramp_failed, failing_since = self._ramp_check(
                         workout, moving, target, sample.power, failing_since
@@ -481,9 +555,14 @@ class App:
         self.library.save_ride(ride_id, ride)
         return ride
 
+    def rides(self) -> list[dict[str, Any]]:
+        """Finished rides; the checkpoint of the current one is not history yet."""
+        current = self._ride_id if self.riding else ""
+        return [r for r in self.library.rides() if r["id"] != current]
+
     def progress(self) -> dict[str, Any]:
         """Power curve (all time and last 90 days), FTP estimate and training load."""
-        rides = self.library.rides()
+        rides = self.rides()
         recent = power_curve(rides, since=datetime.now(UTC).date() - timedelta(days=90))
         return {
             "curve": power_curve(rides),
@@ -603,7 +682,7 @@ class App:
         if path == "/api/state" and method == "GET":
             return json_response({"riding": self.riding})
         if path == "/api/rides" and method == "GET":
-            return json_response(self.library.rides())
+            return json_response(self.rides())
         if match := _RIDE_URL.match(path):
             return await self._ride_endpoint(
                 req, match.group(1), match.group(2), match.group(3)
@@ -627,6 +706,8 @@ class App:
     async def _ride_endpoint(
         self, req: Request, ride_id: str, sub: str | None, service: str | None
     ) -> Response:
+        if self.riding and ride_id == self._ride_id:
+            raise HttpError(409, "this ride is still in progress")
         try:
             if sub is None and req.method == "GET":
                 return json_response(self.library.ride(ride_id))
@@ -732,13 +813,29 @@ async def serve_app(
     port: int = 8765,
     on_ready: Callable[[str], None] | None = None,
 ) -> None:
-    """Serve until cancelled; an in-progress ride is stopped and saved first."""
+    """Serve until cancelled, terminated or hung up (the terminal closed).
+
+    An in-progress ride is stopped and saved first.
+    """
+    loop = asyncio.get_running_loop()
+    shutdown = asyncio.Event()
+    handled: list[int] = []
+    for name in ("SIGTERM", "SIGHUP"):
+        if (number := getattr(signal, name, None)) is None:
+            continue
+        try:
+            loop.add_signal_handler(number, shutdown.set)
+        except (NotImplementedError, RuntimeError, ValueError):
+            continue  # Windows, or not the main thread: checkpoints still apply
+        handled.append(number)
     server = await asyncio.start_server(serve_handler(app.handle), host, port)
     try:
         bound = server.sockets[0].getsockname()[1]
         if on_ready is not None:
             on_ready(f"http://{host}:{bound}/")
-        await asyncio.Event().wait()
+        await shutdown.wait()
     finally:
         server.close()
         await app.stop_ride()
+        for number in handled:
+            loop.remove_signal_handler(number)
